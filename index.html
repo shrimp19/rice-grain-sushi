@@ -56,6 +56,28 @@ body.studio .counterMouse{display:none}body.studio #world{cursor:grab}body.studi
  #studioBoard{grid-area:1/1/3/2}body.studio header{position:relative;grid-area:1/2;padding:0 4px}body.studio .brand .shopMouse{display:none}
  body.studio .panel{grid-area:2/2;padding:12px;align-self:stretch;overflow:auto}
 }
+body.prep #shop{display:grid;grid-template-rows:54px minmax(0,1fr) auto;background:#eee8d7}
+body.prep header{position:relative;inset:auto;align-items:center;padding:0 clamp(14px,4vw,50px);background:#f5efdf;border-bottom:1px solid #c8bd9e}
+body.prep .brand{transform:none;background:none;box-shadow:none;border:0;padding:0}
+body.prep .brand:after{display:none}
+body.prep .brand h1{font-size:23px;color:#393f35}
+body.prep .shopMouse{width:50px}
+body.prep .headButtons{margin:0}
+body.prep .headButtons button{background:transparent;border:0;box-shadow:none;text-decoration:underline;text-underline-offset:5px;color:#515c50}
+body.prep #world{grid-row:2;min-width:0;min-height:0}
+.prep-controls{grid-row:3;display:grid;grid-template-columns:1fr auto;gap:7px 20px;padding:10px clamp(16px,5vw,65px) max(12px,env(safe-area-inset-bottom));background:#f6f1e2;border-top:1px solid #ac9c80}
+.prep-note{grid-column:1/-1;color:#675c48;font:16px/1.5 var(--body)}
+.prep-rail,.prep-links{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.prep-rail button,.prep-links button,.pantry-drawer button{border:1px solid #bcb295;background:#fbf8eb;border-radius:5px;min-height:42px;padding:5px 15px;font:17px var(--title)}
+.prep-rail [aria-pressed=true]{background:#335950;color:#fff8df;border-color:#335950}
+.prep-links button{color:#595945;border:0;background:transparent;padding:4px 8px;font-size:15px}
+.prep-links #supplies{border:1px solid #a36747;color:#864329}
+.pantry-drawer{width:min(410px,92vw);padding:19px;background:#f6efdc}
+.pantry-drawer form{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
+.pantry-drawer h2{margin:0;font-size:24px}
+.pantry-drawer div{display:grid;grid-template-columns:repeat(2,1fr);gap:9px}
+.pantry-drawer div button{border-left:10px solid var(--swatch)}
+@media(max-width:720px){.prep-controls{display:block;padding:8px 12px max(8px,env(safe-area-inset-bottom))}.prep-note{font-size:14px;margin-bottom:7px}.prep-rail button{flex:1;padding:4px 6px}.prep-links{justify-content:space-between;margin-top:5px}.prep-links button{min-height:36px}body.prep #shop{grid-template-rows:47px minmax(0,1fr) auto}}
 </style></head>
 <body><main id="shop">
 <canvas id="world" aria-label="立体寿司铺，料理时可以在竹帘上拖动"></canvas>
@@ -1119,6 +1141,506 @@ return function runStudio(shop,beep){
  document.onkeydown=null;new ResizeObserver(camera).observe(board);camera();rebuild()
 }
 })();
+const {pantry,rawPiece,area,center,splitPoly,mountFood,disposeFood,heatSurface}=(()=>{
+const pantry = {
+ salmon: ['三文鱼', 1.52, .79, .29, '#ed794e'],
+ bream: ['鲷鱼', 1.24, .68, .21, '#e4b6ab'],
+ cucumber: ['黄瓜', 1.4, .47, .24, '#65914d'],
+ mango: ['芒果', 1.02, .58, .20, '#efad30'],
+ nori: ['海苔', 1.41, .89, .035, '#283c30'],
+ rice: ['醋饭', .94, .53, .28, '#fcf0d2']
+};
+function outline(kind) {
+ const [,w,d]=pantry[kind];
+ return Array.from({length:36},(_,i)=>{
+  const a=i*Math.PI/18, c=Math.cos(a), s=Math.sin(a);
+  const e=kind==='nori'?.14:kind==='cucumber'?.72:.55;
+  const taper=kind==='salmon'?1-.34*c+.07*Math.sin(3*a+.3):1;
+  return [w*.5*Math.sign(c)*Math.pow(Math.abs(c),e),
+   d*.5*Math.sign(s)*Math.pow(Math.abs(s),e)*taper*(1-.09*c)+.025*Math.sin(2*a)+(kind==='salmon'?.105*Math.sin(c*2.6):0)];
+ });
+}
+function rawPiece(kind,x,z){
+ return {id:crypto.randomUUID(),kind,x,z,angle:0,poly:outline(kind),height:pantry[kind][3],heat:[],press:0,parent:null};
+}
+function area(poly){
+ return Math.abs(poly.reduce((sum,[x,z],i)=>{const next=poly[(i+1)%poly.length];return sum+x*next[1]-next[0]*z},0))/2;
+}
+function center(poly){return poly.reduce(([x,z],p)=>[x+p[0]/poly.length,z+p[1]/poly.length],[0,0])}
+function splitPoly(poly,a,b){
+ const dx=b[0]-a[0],dz=b[1]-a[1],len=Math.hypot(dx,dz);
+ if(len<.19)return null;
+ const dist=p=>((p[0]-a[0])*dz-(p[1]-a[1])*dx)/len;
+ const parts=[[],[]],cross=[];
+ for(let i=0;i<poly.length;i++){
+  const p=poly[i],q=poly[(i+1)%poly.length],v=dist(p),u=dist(q);
+  if(v>=-1e-7)parts[0].push(p);
+  if(v<=1e-7)parts[1].push(p);
+  if(v*u<0){
+   const t=v/(v-u),hit=[p[0]+t*(q[0]-p[0]),p[1]+t*(q[1]-p[1])];
+   parts.forEach(part=>part.push(hit));cross.push(hit);
+  }else if(Math.abs(v)<1e-7)cross.push(p);
+ }
+ if(parts.some(part=>part.length<3||area(part)<.023)||cross.length<2)return null;
+ // Endpoints must span the two outline intersections of this particular piece.
+ if(cross.some(([x,z])=>{const t=((x-a[0])*dx+(z-a[1])*dz)/(len*len);return t<-.09||t>1.09}))return null;
+ return parts;
+}
+const skinCache=new Map(), reliefCache=new Map();
+function relief(kind){
+ if(reliefCache.has(kind))return reliefCache.get(kind);
+ const c=document.createElement('canvas');c.width=256;c.height=128;const g=c.getContext('2d'),im=g.createImageData(256,128);
+ for(let z=0;z<128;z++)for(let x=0;x<256;x++){const k=(z*256+x)*4;const f=128+13*Math.sin(x*1.3+Math.sin(z*.13)*1.8)+9*(noise(k)-.5);im.data.set([f,f,f,255],k)}
+ g.putImageData(im,0,0);const t=new T.CanvasTexture(c);reliefCache.set(kind,t);return t;
+}
+function noise(n){const r=Math.sin(n*78.233+14.951)*43758.54;return r-Math.floor(r)}
+function skin(kind){
+ if(skinCache.has(kind))return skinCache.get(kind);
+ const c=document.createElement('canvas');c.width=512;c.height=256;const g=c.getContext('2d');
+ const img=g.createImageData(c.width,c.height);
+ for(let j=0;j<c.height;j++)for(let i=0;i<c.width;i++){
+  const x=i/c.width,z=j/c.height,n=noise(i+j*512),vein=x*6.8+1.32*Math.sqrt((z-.26)**2+.025)+.25*Math.sin(6*x+3*z)+.09*Math.sin(15*x+5*z)+.17*z*z;
+  const fleck=(n-.5)*8, cloud=Math.sin(x*12+z*7)*.5+Math.cos(z*17-x*6)*.5;
+  let rgb;
+  if(kind==='salmon'||kind==='bream'){
+   const k=kind==='salmon',line=Math.abs(vein-Math.round(vein));
+   const fat=Math.min(1,Math.max(0,(.083+.058*Math.sin(z*5+x*11)-line)*16));
+   const fillet=Math.max(0,1-Math.abs((vein+.38*z*z+.13*Math.sin(z*9+x*3))%1-.5)*25)*.21;
+   const fiber=Math.sin(vein*94+Math.sin(z*34)*1.8)*4+Math.sin(vein*216+z*12)*1.7;
+   rgb=(k?[221+7*z,83+22*z,57+14*z]:[219,168+21*z,166]).map((v,ch)=>v+([255,231,203][ch]-v)*Math.max(fat,fillet)+(cloud*8+fiber+fleck));
+  }else if(kind==='cucumber'){
+   const edge=Math.abs(z-.5)*2,strip=Math.min(1,Math.max(0,(edge-.80)*8));
+   const seed=Math.exp(-(((x*12%1)-.51)**2/.027+(Math.abs(z-.5)-.12)**2/.002));
+   rgb=[207,224,158].map((v,k)=>v+([53,96,44][k]-v)*strip+seed*23+cloud*7+fleck);
+  }else if(kind==='mango'){
+   rgb=[253,170,36].map((v,k)=>v+(k===1?22:6)*Math.sin(x*2+z)+cloud*5+fleck*.6);
+  }else{
+   const fibre=14*Math.sin(x*142+Math.sin(z*38)*1.5)*Math.cos(z*68+x*3);
+   rgb=[43,58,44].map(v=>v+fibre+cloud*7+fleck*2);
+  }
+  const k=(j*c.width+i)*4;img.data.set([...rgb,255],k);
+ }
+ g.putImageData(img,0,0);skinCache.set(kind,c);return c;
+}
+function texture(canvas){const t=new T.CanvasTexture(canvas);t.colorSpace=T.SRGBColorSpace;t.anisotropy=4;return t}
+function addMark(ctx,kind,[x,z,power]){
+ const [,w,d]=pantry[kind],u=(x/w+.5)*512,v=(z/d+.5)*256;
+ ctx.save();ctx.translate(u,v);ctx.scale(512/w,256/d);
+ const r=.19,gradient=ctx.createRadialGradient(0,0,0,0,0,r);
+ gradient.addColorStop(0,'rgba(80,39,17,'+Math.min(.78,power*.78)+')');
+ gradient.addColorStop(.57,'rgba(157,79,29,'+Math.min(.52,power*.51)+')');
+ gradient.addColorStop(1,'rgba(178,96,42,0)');ctx.fillStyle=gradient;ctx.fillRect(-r,-r,r*2,r*2);ctx.restore();
+}
+function heatSurface(node,piece,mark){
+ const m=node.userData.top;if(!m)return;
+ addMark(m.map.image.getContext('2d'),piece.kind,mark);m.map.needsUpdate=true;
+}
+const riceCore=new T.MeshStandardMaterial({color:'#f4e7cc',roughness:.49});
+const riceGlaze=new T.MeshPhysicalMaterial({color:'#fffdf5',roughness:.40,clearcoat:.18,clearcoatRoughness:.36});
+function mountFood(piece){
+ const node=new T.Group();
+ if(piece.kind==='rice'){
+  // Tangential grains partly buried in a moist core, with short rounded ends.
+  const body=new T.Mesh(new T.SphereGeometry(1,32,18),riceCore);
+  body.position.y=.136;body.scale.set(.45,.128,.239);body.receiveShadow=true;node.add(body);
+  const grains=new T.InstancedMesh(new T.SphereGeometry(1,12,8),riceGlaze,265);
+  const dummy=new T.Object3D(),normal=new T.Vector3(),yaw=new T.Vector3(0,1,0);
+  for(let i=0;i<grains.count;i++){
+   const y=-.82+1.82*(i+.5)/grains.count,a=i*2.39996,r=Math.sqrt(1-y*y);
+   const x=r*Math.cos(a),z=r*Math.sin(a),scatter=.985+.03*noise(i);
+   dummy.position.set(.438*x*scatter,.135+.124*y,.232*z*scatter);
+   normal.set(x/.45,y/.128,z/.239).normalize();dummy.quaternion.setFromUnitVectors(yaw,normal);
+   dummy.rotateY(noise(i+241)*Math.PI);dummy.scale.set(.048+.008*noise(i+6),.018,.025);
+   dummy.updateMatrix();grains.setMatrixAt(i,dummy.matrix);
+   grains.setColorAt(i,new T.Color().setRGB(.97,.925+.04*noise(i+11),.81+.12*noise(i+87)));
+  }
+  grains.receiveShadow=true;node.add(grains);
+  node.scale.set(1+piece.press*.43,1-piece.press*.47,1+piece.press*.37);
+  return node;
+ }
+ const [,w,d]=pantry[piece.kind],poly=piece.poly,[cx,cz]=center(poly),h=piece.height;
+ const canvas=document.createElement('canvas');canvas.width=512;canvas.height=256;
+ const ctx=canvas.getContext('2d');ctx.drawImage(skin(piece.kind),0,0);
+ piece.heat.forEach(mark=>addMark(ctx,piece.kind,mark));
+ const top=new T.MeshPhysicalMaterial({map:texture(canvas),roughness:piece.kind==='nori'?.57:.33,clearcoat:.29,clearcoatRoughness:.32,bumpMap:relief(piece.kind),bumpScale:.006,side:T.DoubleSide});
+ node.userData.top=top;
+ const pos=[],uv=[],idx=[],shades=[];const n=poly.length;
+ // Keep UVs in the original fillet's space as its outline is clipped repeatedly.
+ for(const [scale,level] of [[.95,0],[.996,.14],[1,.71],[.963,.93],[.64,1],[.32,1.015],[.004,1.017]]){
+  for(const [px,pz] of poly){
+   const x=cx+(px-cx)*scale,z=cz+(pz-cz)*scale;
+   const fish=piece.kind==='salmon'||piece.kind==='bream';
+   const crown=fish?1-.42*x/w-.29*(2*z/d)**2+.06*Math.sin(4*x+3*z):1+.065*Math.sin(x*2+z*3);
+   pos.push(x,h*level*crown,z);
+   const shade=.79+.21*level;shades.push(shade,shade,shade);
+   uv.push(.5+x/w+(level<.93?(.93-level)*.067:0),1-(.5+z/d));
+  }
+ }
+ for(let j=1;j<7;j++)for(let i=0;i<n;i++){
+  const a=(j-1)*n+i,b=(j-1)*n+(i+1)%n;idx.push(a,a+n,b,b,a+n,b+n);
+ }
+ const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(pos,3));geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));geo.setAttribute('color',new T.Float32BufferAttribute(shades,3));top.vertexColors=true;geo.setIndex(idx);geo.computeVertexNormals();
+ const side=top.clone();side.color.set(piece.kind==='cucumber'?'#8fb65e':piece.kind==='mango'?'#ffd67d':'#f6dccb');side.roughness=.51;
+ geo.addGroup(0,2*n*6,1);geo.addGroup(2*n*6,idx.length-2*n*6,0);
+ const mesh=new T.Mesh(geo,[top,side]);mesh.castShadow=mesh.receiveShadow=true;node.add(mesh);
+ return node;
+}
+function disposeFood(node){
+ if(node.userData.maki){const mesh=node.children[0];mesh.geometry.dispose();mesh.material.forEach((m,i)=>{if(i)m.map.dispose();m.dispose()});return}
+ if(node.userData.top){
+  const m=node.children[0];m.geometry.dispose();m.material.forEach(v=>v.dispose());node.userData.top.map.dispose();
+ }else node.traverse(o=>{if(o.isMesh)o.geometry.dispose();if(o.isInstancedMesh)o.dispose()});
+}
+
+return {pantry,rawPiece,area,center,splitPoly,mountFood,disposeFood,heatSurface}})();
+const {makiMesh}=(()=>{
+// For each position across a round slice, intersect its footprint with the
+// player's knife planes. A diagonal knife stroke gives an oblique end face.
+function bounds(poly,z){
+ const xs=[];
+ for(let i=0;i<poly.length;i++){
+  const a=poly[i],b=poly[(i+1)%poly.length];
+  if(Math.abs(a[1]-b[1])<1e-9)continue;
+  const t=(z-a[1])/(b[1]-a[1]);
+  if(t>=-.00001&&t<=1.00001)xs.push(a[0]+t*(b[0]-a[0]));
+ }
+ return [Math.min(...xs),Math.max(...xs)];
+}
+function sample(i){const n=Math.sin(i*35.473)*7854.17;return n-Math.floor(n)}
+function canvasMap(canvas){const tex=new T.CanvasTexture(canvas);tex.colorSpace=T.SRGBColorSpace;return tex}
+function endTexture(p,end){
+ const canvas=document.createElement('canvas');canvas.width=canvas.height=144;
+ const ctx=canvas.getContext('2d'),img=ctx.createImageData(144,144),r=p.height/2;
+ for(let j=0;j<144;j++)for(let i=0;i<144;i++){
+  const z=(i/143-.5)*2,y=(.5-j/143)*2;
+  const x=bounds(p.poly,Math.max(-.9999,Math.min(.9999,z))*r)[end];
+  const rice=p.fill.some(f=>f.kind==='rice'&&x>=f.lo-.1&&x<=f.hi+.1);
+  const grain=Math.sin(i*.70+Math.sin(j*.24)*2.4)*Math.cos(j*.48+i*.13);
+  let rgb=rice?[239+grain*11,230+grain*14,206+grain*18]:[44,50,35];
+  for(const f of p.fill){
+   if(f.kind==='rice'||x<f.lo||x>f.hi)continue;
+   const u=(z-f.offset)/f.width,v=(y-f.layer)/.36;
+   if(u*u+v*v>1)continue;
+   rgb=({salmon:[228,115,76],bream:[230,189,177],cucumber:[167,203,112],mango:[249,179,44],nori:[49,57,42]})[f.kind]||[239,225,194];
+   if(f.kind==='salmon'&&Math.sin(11*u+6*v+x*8)>.89)rgb=[251,202,167];
+  }
+  const k=4*(j*144+i),n=(sample(i+j*144)-.5)*9;
+  img.data[k]=rgb[0]+n;img.data[k+1]=rgb[1]+n;img.data[k+2]=rgb[2]+n;img.data[k+3]=255;
+ }
+ ctx.putImageData(img,0,0);return canvasMap(canvas);
+}
+let seaweed;
+function wrapper(){
+ if(seaweed)return seaweed;
+ const c=document.createElement('canvas');c.width=256;c.height=128;const g=c.getContext('2d'),im=g.createImageData(256,128);
+ for(let i=0;i<256*128;i++){const n=sample(i)*20+Math.sin(i%256*.34+Math.sin(Math.floor(i/256)*.12)*2)*6;im.data.set([28+n,40+n,30+n,255],4*i)}
+ g.putImageData(im,0,0);seaweed=canvasMap(c);return seaweed;
+}
+function makiMesh(p){
+ const root=new T.Group(),r=p.height/2;
+ const positions=[],uv=[],indices=[],geometry=new T.BufferGeometry(),segments=52;
+ function vertex(x,y,z,u,v){positions.push(x,y,z);uv.push(u,v);return positions.length/3-1}
+ function rim(t,end,scale=1){
+  const z=Math.cos(t)*r*scale,dy=Math.sin(t)*r*scale;
+  const x=bounds(p.poly,Math.max(-r+.00001,Math.min(r-.00001,z)))[end];
+  return [x,r+dy,z];
+ }
+ for(let i=0;i<=segments;i++){
+  const t=i*2*Math.PI/segments;
+  for(const end of [0,1]){const [x,y,z]=rim(t,end);vertex(x,y,z,.5+x/1.45,i/segments)}
+  if(i){const k=2*i;indices.push(k-2,k-1,k,k,k-1,k+1)}
+ }
+ geometry.addGroup(0,indices.length,0);
+ for(const end of [0,1]){
+  const first=indices.length;
+  // Rings follow the cut surface even after several successive cuts.
+  const start=positions.length/3;
+  for(let j=0;j<=8;j++)for(let i=0;i<=segments;i++){
+   const v=rim(i*2*Math.PI/segments,end,.985*j/8);
+   vertex(...v,.5+v[2]/(2*r),.5+(v[1]-r)/(2*r));
+   if(j&&i){const k=start+j*(segments+1)+i;indices.push(k-1,k-segments-2,k,k,k-segments-2,k-segments-1)}
+  }
+  geometry.addGroup(first,indices.length-first,end+1);
+ }
+ geometry.setIndex(indices);geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));geometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2));geometry.computeVertexNormals();
+ const mats=[new T.MeshStandardMaterial({map:wrapper(),roughness:.43,side:T.DoubleSide}),...[0,1].map(i=>new T.MeshStandardMaterial({map:endTexture(p,i),roughness:.56,side:T.DoubleSide}))];
+ const mesh=new T.Mesh(geometry,mats);mesh.castShadow=mesh.receiveShadow=true;root.add(mesh);root.userData.maki=true;return root;
+}
+
+return {makiMesh}})();
+const {runPrep}=(()=>{
+const key='ricegrain.prep.v1', deck=.17, plate=[1.62,.05], limit=32;
+const tools={
+ hand:['夹取','拖食材就能搭在饭上。按住片刻再拖，端走整份。'],
+ knife:['下刀','横穿一块食材再松手。切口沿着你落刀的地方。'],
+ press:['握饭','按住米饭往里推，推得越远，饭团越扁。'],
+ fire:['喷枪','按住食物慢慢扫。停得久的地方先焦。'],
+ roll:['卷起','从海苔近边推过半张，连同叠在上面的饭和馅一起卷。'],
+ turn:['转向','按住一块食材，左右拖动来转动它。']
+};
+const clip=(x,a,b)=>Math.max(a,Math.min(b,x));
+function initial(){
+ return [rawPiece('salmon',-.68,-.27),rawPiece('rice',-.96,.63),rawPiece('cucumber',-.91,-.94)];
+}
+function local(p,x,z){
+ const c=Math.cos(p.angle),s=Math.sin(p.angle),dx=x-p.x,dz=z-p.z;
+ return [c*dx-s*dz,s*dx+c*dz];
+}
+function inside(poly,[x,z]){
+ let hit=false;
+ for(let i=0,j=poly.length-1;i<poly.length;j=i++){
+  const [a,b]=poly[i],[c,d]=poly[j];
+  if((b>z)!==(d>z)&&x<(c-a)*(z-b)/(d-b)+a)hit=!hit;
+ }
+ return hit;
+}
+function runPrep(shop,beep){
+ const el=id=>document.getElementById(id),canvas=el('world');
+ document.body.classList.add('prep');document.onkeydown=null;shop.benchActive=true;
+ const room=shop.s;
+ for(const child of room.children)if(!child.isLight&&child!==shop.mouse.root)child.visible=false;
+ room.fog=null;room.background=new T.Color('#b9b1a0');
+ shop.mouse.root.visible=true;shop.mouse.root.position.set(-1.95,.03,-1.60);shop.mouse.root.scale.setScalar(.74);shop.mouse.root.rotation.y=.48;
+ const table=group(room),objects=new Map(),byId=id=>pieces.find(p=>p.id===id);
+ // Bleached counter, darker end-grain feet, a porcelain platter and a folded indigo towel.
+ const weave=paint(256,256,(g,w,h)=>{
+  g.fillStyle='#425452';g.fillRect(0,0,w,h);
+  for(let i=0;i<w;i+=2){g.fillStyle=i%4?'#d9e3c612':'#162a2b31';g.fillRect(i,0,1,h);g.fillRect(0,i,w,1)}
+  for(let i=0;i<1200;i++){const x=(i*173)%256,y=(i*37+Math.floor(i/31))%256;g.fillStyle='#dae1bf17';g.fillRect(x,y,3,1)}
+ });weave.wrapS=weave.wrapT=T.RepeatWrapping;weave.repeat.set(26,21);
+ box(table,0,-.24,0,24,.45,20,new T.MeshStandardMaterial({map:weave,roughness:.94}));
+ const hinoki=paint(768,384,(g,w,h)=>{
+  g.fillStyle='#cfac7c';g.fillRect(0,0,w,h);
+  for(let i=0;i<1350;i++){let y=(i*173.37)%h,x=(i*291.39)%w;
+   g.strokeStyle=i%4?'rgba(119,77,39,.10)':'rgba(255,237,199,.23)';g.lineWidth=.3+(i%5)*.16;
+   g.beginPath();g.moveTo(x-100,y);g.bezierCurveTo(x,y-1,x+30,y+3,x+120+(i%127),y+1);g.stroke()}
+ });const timber=new T.MeshStandardMaterial({map:hinoki,roughness:.65});
+ const boardShape=new T.Shape();const hw=1.52,hd=1.22,br=.09;
+ boardShape.moveTo(-hw+br,-hd);boardShape.lineTo(hw-br,-hd);boardShape.quadraticCurveTo(hw,-hd,hw,-hd+br);
+ boardShape.lineTo(hw,hd-br);boardShape.quadraticCurveTo(hw,hd,hw-br,hd);boardShape.lineTo(-hw+br,hd);
+ boardShape.quadraticCurveTo(-hw,hd,-hw,hd-br);boardShape.lineTo(-hw,-hd+br);boardShape.quadraticCurveTo(-hw,-hd,-hw+br,-hd);
+ const boardGeo=new T.ExtrudeGeometry(boardShape,{depth:.108,bevelEnabled:true,bevelSize:.026,bevelThickness:.02,bevelSegments:3});
+ const coords=boardGeo.attributes.position,uvs=boardGeo.attributes.uv;
+ for(let i=0;i<coords.count;i++)uvs.setXY(i,coords.getX(i)/3.1+.5,coords.getY(i)/2.5+.5);
+ const board=mesh(table,boardGeo,timber,-.85,.042,0);board.rotation.x=-Math.PI/2;
+ const platter=group(table,plate[0],.016,plate[1]);platter.scale.set(1,.9,.84);
+ const glaze=paint(256,128,(g,w,h)=>{
+  g.fillStyle='#588481';g.fillRect(0,0,w,h);
+  for(let i=0;i<4600;i++){let x=(i*97.7)%w,y=(i*41.31)%h;g.fillStyle=i%4?'#c5d6b329':'#253b4336';g.fillRect(x,y,.6+(i%3)*.32,.7)}
+ });
+ const ceramic=new T.MeshPhysicalMaterial({map:glaze,roughness:.29,clearcoat:.32,side:T.DoubleSide});
+ lathe(platter,0,0,0,[[0,.027],[.64,.023],[.89,.057],[.976,.104],[1,.135],[.993,.153],[.962,.157],[.86,.103],[.68,.078],[.36,.069],[0,.066]],ceramic);
+ for(const [r,h] of [[.977,.153],[.919,.132],[.67,.081]])lathe(platter,0,0,0,[[r-.005,h],[r+.005,h+.001]],mat('#adc0a4',.39));
+ const towel=group(table,1.64,.005,-1.32);towel.rotation.y=.12;
+ box(towel,0,.052,0,1.14,.08,.54,'#445f67');
+ for(const z of [-.19,-.15,.15,.19])box(towel,0,.095,z,1.12,.006,.019,'#c5c6b1');
+ const rest=box(towel,0,.121,-.03,.12,.054,.31,'#d4cbb3');rest.rotation.y=-.04;
+ for(let i=0;i<2;i++){
+  const z=-.08+i*.094;
+  rod(towel,[-.49,.151,z],[.47,.16,z+.021],.014,'#654635');
+  rod(towel,[.21,.161,z+.013],[.47,.164,z+.021],.018,'#803f2d');
+ }
+ const cup=group(table,.42,0,-1.57);
+ lathe(cup,0,0,0,[[.13,0],[.17,.03],[.21,.27],[.20,.30],[.177,.281],[.15,.08]],mat('#b7cbba',.32));
+ const tea=mesh(cup,new T.CircleGeometry(.18,40),mat('#888344',.27),0,.25,0);tea.rotation.x=-Math.PI/2;
+ const cursor=group(room),blade=group(cursor),flame=group(cursor),sticks=group(cursor);
+ const bladeShape=new T.Shape();bladeShape.moveTo(-.03,0);bladeShape.quadraticCurveTo(.19,.065,.52,.05);bladeShape.lineTo(.52,.19);bladeShape.lineTo(.15,.15);bladeShape.closePath();
+ const steel=new T.MeshStandardMaterial({color:'#abbcc1',metalness:.28,roughness:.25});
+ mesh(blade,new T.ExtrudeGeometry(bladeShape,{depth:.018,bevelEnabled:false}),steel,0,.012,0);
+ box(blade,.70,.15,0,.42,.104,.095,'#563a2a');box(blade,.51,.147,0,.08,.12,.11,'#342b24');
+ rod(flame,[.025,.13,0],[.23,.46,0],.045,steel);box(flame,.27,.50,0,.19,.24,.18,'#425f61');
+ const glow=ball(flame,0,.053,0,.038,.095,.038,new T.MeshBasicMaterial({color:'#90deff'}));
+ for(const sign of [-1,1])rod(sticks,[sign*.055,0,0],[.28+sign*.093,.50,.17],.012,'#855938');
+ cursor.visible=false;
+ const lineGeo=new T.BufferGeometry().setFromPoints([new T.Vector3(),new T.Vector3()]);
+ const line=new T.Line(lineGeo,new T.LineBasicMaterial({color:'#fff1c8',depthTest:false}));line.renderOrder=5;line.visible=false;room.add(line);
+ let pieces=initial(),history=[],tool='hand',active=null,angle=0,frame=0,toast='',toastUntil=0;
+ try{const data=JSON.parse(localStorage.getItem(key));if(Array.isArray(data?.pieces)&&data.pieces.length<=limit&&data.pieces.every(p=>(pantry[p.kind]||p.kind==='roll'&&Array.isArray(p.fill))&&Array.isArray(p.poly)&&Array.isArray(p.heat)))pieces=data.pieces}catch{}
+ const cam=new T.OrthographicCamera(-3,3,2,-2,.05,60),ray=new T.Raycaster();
+ const panel=document.querySelector('.panel');panel.hidden=true;
+ const controls=document.createElement('section');controls.className='prep-controls';el('shop').append(controls);
+ controls.innerHTML='<div class="prep-note"><span id="prepHint"></span></div><div class="prep-rail" role="group" aria-label="料理工具"></div><div class="prep-links"><button id="supplies">取食材</button><button id="backstep">撤销</button><button id="look">换视角</button><button id="discard">收掉一件</button></div>';
+ const drawer=document.createElement('dialog');drawer.className='pantry-drawer';drawer.innerHTML='<form method="dialog"><h2>冷藏抽屉</h2><button aria-label="关上抽屉">×</button></form><div></div>';el('shop').append(drawer);
+ for(const [kind,[name,,, ,color]] of Object.entries(pantry)){
+  const b=document.createElement('button');b.textContent=name;b.style.setProperty('--swatch',color);b.onclick=()=>{drawer.close();add(kind)};drawer.lastChild.append(b);
+ }
+ el('book').textContent='食谱练习';el('book').onclick=()=>{const url=new URL(location.href);url.searchParams.set('mode','studio');location.href=url};
+ const rail=controls.querySelector('.prep-rail');
+ function choose(k){if(active)cancel({pointerId:active.id});tool=k;cursor.visible=false;toast='';for(const b of rail.children)b.setAttribute('aria-pressed',String(b.dataset.tool===k));info();draw()}
+ for(const [k,[label]] of Object.entries(tools)){
+  const b=document.createElement('button');b.textContent=label;b.dataset.tool=k;b.onclick=()=>choose(k);rail.append(b);
+ }
+ el('supplies').onclick=()=>drawer.showModal();
+ el('look').onclick=()=>{angle=1-angle;layout()};
+ el('discard').onclick=()=>{choose('bin');say('点要收走的食材；叠在上面的配料会落回案上。')};
+ el('backstep').onclick=()=>{if(history.length){pieces=JSON.parse(history.pop());persist();sync();say('已经退回刚才那手。')}};
+ function info(){el('prepHint').textContent=(toast&&performance.now()<toastUntil)?toast:(tools[tool]?.[1]||'点一份食材收走。');el('backstep').disabled=!history.length}
+ function say(s){toast=s;toastUntil=performance.now()+2600;info();setTimeout(info,2650)}
+ function persist(){try{localStorage.setItem(key,JSON.stringify({pieces}))}catch{}}
+ function commit(before){if(JSON.stringify(pieces)===before)return;history.push(before);if(history.length>24)history.shift();persist();info();beep(.96)}
+ function add(kind){
+  if(pieces.length>=limit){say('案上已经放满，先收掉几份再取。');return}
+  const before=JSON.stringify(pieces);
+  let best=[-.2,.4],space=-1;
+  for(const x of [-1.65,-.84,-.12,.12])for(const z of [.65,-.55,0]){const gap=Math.min(4,...pieces.map(p=>Math.hypot(x-p.x,z-p.z)));if(gap>space){space=gap;best=[x,z]}}
+  pieces.push(rawPiece(kind,...best));commit(before);choose('hand');sync();say('取了一份'+pantry[kind][0]+'。');
+ }
+ function middle(p){const [x,z]=center(p.poly),c=Math.cos(p.angle),s=Math.sin(p.angle);return [p.x+c*x+s*z,p.z-s*x+c*z]}
+ function base(p){const [x,z]=middle(p);const r=Math.hypot((x-plate[0])/1.03,(z-plate[1])/.87);if(r<1)return .078+.055*r**3;return x<.71?deck:.015}
+ function height(p){return p.kind==='rice'?p.height*(1-.47*p.press):p.height}
+ function bottom(p,seen=new Set()){
+  if(!p.parent||seen.has(p.id))return base(p);
+  const lower=byId(p.parent);if(!lower)return base(p);
+  seen.add(p.id);return bottom(lower,seen)+height(lower)*.86;
+ }
+ function removeNode(id){const node=objects.get(id);if(node){room.remove(node);disposeFood(node);objects.delete(id)}}
+ function sync(){
+  for(const id of [...objects.keys()])removeNode(id);
+  for(const p of pieces){const node=p.kind==='roll'?makiMesh(p):mountFood(p);room.add(node);objects.set(p.id,node)}
+  place();draw();
+ }
+ function place(){for(const p of pieces){const node=objects.get(p.id);node.position.set(p.x,bottom(p),p.z);node.rotation.y=p.angle;
+   if(p.kind==='rice')node.scale.set(1+.43*p.press,1-.47*p.press,1+.37*p.press);
+   if(active?.lift?.has(p.id))node.position.y+=.16;
+ }}
+ function draw(){if(!frame)frame=requestAnimationFrame(()=>{frame=0;shop.r.render(room,cam)})}
+ function layout(){
+  const w=canvas.clientWidth,h=canvas.clientHeight;if(!w||!h)return;shop.r.setSize(w,h,false);
+  const portrait=w/h<.94,yaw=(portrait?-1.42:.10)+(angle?.23:0),slope=angle?4.3:6.7;
+  shop.mouse.root.position.set(portrait?-2.16:-1.95,.03,portrait?-.76:-1.60);shop.mouse.root.rotation.y=portrait?-1.10:.48;
+  cam.position.set(Math.sin(yaw)*5,slope,Math.cos(yaw)*5);cam.lookAt(0,.26,-.18);cam.updateMatrixWorld();
+  const knots=[[-2.42,0,-1.29],[1.63,0,-1.67],[2.67,0,-.33],[-2.42,0,1.35],[2.37,0,.86],[-1.95,1.97,-1.60],[-2.43,1.62,-1.67],[-2.35,1.63,-.82]].map(v=>new T.Vector3(...v).applyMatrix4(cam.matrixWorldInverse));
+  const xs=knots.map(p=>p.x),ys=knots.map(p=>p.y),cx=(Math.max(...xs)+Math.min(...xs))/2,cy=(Math.max(...ys)+Math.min(...ys))/2;
+  const half=Math.max((Math.max(...ys)-Math.min(...ys))*.55, (Math.max(...xs)-Math.min(...xs))*.53*h/w);
+  cam.left=cx-half*w/h;cam.right=cx+half*w/h;cam.top=cy+half;cam.bottom=cy-half;cam.updateProjectionMatrix();draw();
+ }
+ function point(e,y){
+  const r=canvas.getBoundingClientRect();ray.setFromCamera(new T.Vector2((e.clientX-r.left)/r.width*2-1,1-(e.clientY-r.top)/r.height*2),cam);
+  const v=ray.ray.intersectPlane(new T.Plane(new T.Vector3(0,1,0),-y),new T.Vector3());return [v.x,v.z];
+ }
+ function contains(p,q){const v=local(p,...q);if(p.kind==='rice'){v[0]/=1+.43*p.press;v[1]/=1+.37*p.press}return inside(p.poly,v)}
+ function pick(e){return [...pieces].sort((a,b)=>bottom(b)+height(b)-bottom(a)-height(a)).find(p=>contains(p,point(e,bottom(p)+height(p)*.82)))}
+ function family(id){const ids=new Set([id]);for(let i=0;i<pieces.length;i++)for(const p of pieces)if(ids.has(p.parent))ids.add(p.id);return ids}
+ function moveCursor(e){
+  const p=pick(e),y=p?bottom(p)+height(p):deck,q=point(e,y);
+  cursor.position.set(q[0],y+.012,q[1]);cursor.rotation.y=0;cursor.visible=tool!=='bin';
+  blade.visible=tool==='knife';flame.visible=tool==='fire';sticks.visible=!blade.visible&&!flame.visible;draw();
+ }
+ function parentSheet(p){
+  for(let i=0;p&&i<pieces.length;i++){if(p.kind==='nori')return p;p=byId(p.parent)}
+ }
+ function roll(s,e){
+  const sheet=s.sheet;if(!sheet){say('先取一张海苔，把饭和馅摆在上面。');return}
+  const q=point(e,s.y),a=local(sheet,...s.start),b=local(sheet,...q);
+  if(Math.abs(b[1]-a[1])<.36){say('沿海苔的短边往前推。');return}
+  const familyIds=family(sheet.id);
+  if([...familyIds].some(id=>byId(id).kind==='roll')){say('先把做好的卷取下来。');return}
+  const contents=pieces.filter(v=>v.id!==sheet.id&&familyIds.has(v.id));
+  const fill=contents.map(v=>{
+   const points=v.poly.map(([x,z])=>{const c=Math.cos(v.angle),sn=Math.sin(v.angle);return local(sheet,v.x+c*x+sn*z,v.z-sn*x+c*z)});
+   const xs=points.map(q=>q[0]),zs=points.map(q=>q[1]),m=local(sheet,...middle(v));
+   return {kind:v.kind,lo:Math.min(...xs),hi:Math.max(...xs),offset:clip(m[1]*1.35,-.64,.64),width:clip((Math.max(...zs)-Math.min(...zs))*.76,.18,.66),layer:contents.some(k=>k.kind==='rice')?.09:0}
+  });
+  const r=.108+Math.min(.21,contents.reduce((total,p)=>total+area(p.poly)*p.height,0)*.55);
+  const xs=sheet.poly.map(v=>v[0]),lo=Math.min(...xs),hi=Math.max(...xs);
+  const next={...sheet,kind:'roll',height:2*r,poly:[[lo,-r],[hi,-r],[hi,r],[lo,r]],heat:[],fill};
+  pieces=pieces.filter(v=>!familyIds.has(v.id));pieces.push(next);sync();say(contents.length?'卷好了。横着切开，看看馅藏在哪边。':'卷了个空心海苔筒。');
+ }
+ function burn(e,amount){
+  const p=pick(e);if(!p||['rice','roll'].includes(p.kind)||p.heat.length>=640)return;
+  const q=local(p,...point(e,bottom(p)+height(p)*.82)),mark=[...q,amount];p.heat.push(mark);
+  heatSurface(objects.get(p.id),p,mark);draw();
+ }
+ function fireTick(time){
+  const s=active;if(!s||tool!=='fire')return;
+  if(time-s.last>=75){burn(s.event,Math.min(.20,(time-s.last)/900));s.last=time}
+  s.raf=requestAnimationFrame(fireTick);
+ }
+ function cut(s,e){
+  if(pieces.length>=limit){say('案上已满，先收走一件。');return}
+  const candidates=[...pieces].reverse();if(s.p)candidates.sort((a,b)=>Number(b===s.p)-Number(a===s.p));
+  for(const p of candidates){
+   if(p.kind==='rice'||pieces.some(v=>v.parent===p.id))continue;
+   const y=bottom(p)+height(p)*.82,a=local(p,...point(s.startEvent,y)),b=local(p,...point(e,y));
+   const halves=splitPoly(p.poly,a,b);if(!halves)continue;
+   if(p.kind==='roll'&&halves.some(poly=>Math.min(...poly.map(v=>v[1]))>-.5*p.height+.0001||Math.max(...poly.map(v=>v[1]))<.5*p.height-.0001)){say('整卷横切或斜切都行，让刀穿过两侧的海苔。');return}
+   const dx=b[0]-a[0],dz=b[1]-a[1],len=Math.hypot(dx,dz),c=Math.cos(p.angle),sn=Math.sin(p.angle);
+   const nx=(dz*c-dx*sn)/len,nz=(-dz*sn-dx*c)/len;
+   const children=halves.map((poly,i)=>({...p,id:crypto.randomUUID(),poly,x:p.x+nx*(i?-.066:.066),z:p.z+nz*(i?-.066:.066),heat:[...p.heat]}));
+   pieces.splice(pieces.indexOf(p),1,...children);sync();say('切成两块 · '+Math.round(area(halves[0])/area(p.poly)*100)+'% / '+Math.round(area(halves[1])/area(p.poly)*100)+'%');return;
+  }say('刀从一侧划到另一侧才会切断。');
+ }
+ canvas.onpointerdown=e=>{
+  if(active||e.button!==0)return;
+  const p=pick(e),y=p?bottom(p)+height(p)*.82:deck,start=point(e,y);
+  if(!p&&!['knife','fire'].includes(tool))return;
+  const s={id:e.pointerId,p,startEvent:e,start,y,before:JSON.stringify(pieces),event:e,last:performance.now(),x:e.clientX,z:e.clientY};active=s;
+  canvas.setPointerCapture(e.pointerId);moveCursor(e);
+  if(tool==='hand'){
+   s.lift=family(p.id);
+   if(p.parent)s.timer=setTimeout(()=>{
+    if(active!==s||s.moved)return;
+    let root=p;while(root.parent&&byId(root.parent))root=byId(root.parent);
+    s.p=root;s.lift=family(root.id);place();draw();say('端住整份了。');
+   },320);
+  }
+  if(tool==='roll'){
+   s.sheet=parentSheet(p);
+   if(s.sheet){const node=objects.get(s.sheet.id).children[0];s.cloth=node.geometry.attributes.position;s.flat=s.cloth.array.slice()}
+  }
+  if(tool==='knife'){line.visible=true;strokeLine(start,start,y+.03)}
+  if(tool==='fire'){burn(e,.11);s.raf=requestAnimationFrame(fireTick)}
+  if(tool==='turn'){s.lift=family(p.id);s.origins=pieces.filter(v=>s.lift.has(v.id)).map(v=>[v,v.x,v.z,v.angle])}
+  if(tool==='press'&&p.kind==='rice')s.press=p.press;
+  if(tool==='bin'){pieces=pieces.filter(v=>v!==p);for(const v of pieces)if(v.parent===p.id)v.parent=null;sync()}
+ };
+ function strokeLine(a,b,y){const pos=lineGeo.attributes.position;pos.setXYZ(0,a[0],y,a[1]);pos.setXYZ(1,b[0],y,b[1]);pos.needsUpdate=true;lineGeo.computeBoundingSphere();draw()}
+ function track(e){
+  const s=active;if(!s||e.pointerId!==s.id){if(!s&&e.pointerType==='mouse')moveCursor(e);return}
+  s.event=e;moveCursor(e);const q=point(e,s.y),p=s.p;
+  if(tool==='hand'){
+   const [mx,mz]=middle(p);const dx=clip(q[0]-s.start[0],-2.30-mx,2.42-mx),dz=clip(q[1]-s.start[1],-1.20-mz,1.18-mz);
+   if(Math.hypot(e.clientX-s.x,e.clientY-s.z)>3){s.moved=true;p.parent=null}
+   if(s.moved){for(const v of pieces)if(s.lift.has(v.id)){v.x+=dx;v.z+=dz} s.start=q;place()}
+  }else if(tool==='roll'&&s.sheet){
+   const a=local(s.sheet,...s.start),b=local(s.sheet,...q),f=clip(Math.abs(b[1]-a[1])/.72,0,1),sign=a[1]>=0?1:-1;
+   const radius=.19;
+   for(let i=0;i<s.cloth.count;i++){
+    const z=s.flat[3*i+2]*sign,base=.46-f*.89,d=Math.max(0,z-base);
+    s.cloth.setY(i,s.flat[3*i+1]+radius*(1-Math.cos(d/radius)));
+    s.cloth.setZ(i,(d?base+radius*Math.sin(d/radius):z)*sign);
+   }
+   s.cloth.needsUpdate=true;
+  }else if(tool==='turn'){
+   const a=(e.clientX-s.x)*.018,c=Math.cos(a),n=Math.sin(a);
+   const [,ox,oz]=s.origins.find(([v])=>v===p);
+   for(const [v,x,z,r] of s.origins){v.angle=r+a;v.x=ox+(x-ox)*c+(z-oz)*n;v.z=oz-(x-ox)*n+(z-oz)*c}place()
+  }else if(tool==='press'&&s.press!==undefined){p.press=clip(s.press+Math.hypot(q[0]-s.start[0],q[1]-s.start[1])*.68,0,1);place()}
+  else if(tool==='knife'){strokeLine(s.start,q,s.y+.03);cursor.rotation.y=-Math.atan2(q[1]-s.start[1],q[0]-s.start[0])}
+  draw();
+ }
+ canvas.onpointermove=track;
+ canvas.onpointerup=e=>{
+  const s=active;if(!s||s.id!==e.pointerId)return;
+  track(e);active=null;clearTimeout(s.timer);cancelAnimationFrame(s.raf);line.visible=false;
+  if(tool==='knife')cut(s,e);
+  if(tool==='roll'){roll(s,e);if(s.sheet&&byId(s.sheet.id)?.kind==='nori')sync()}
+  if(tool==='hand'&&s.moved){
+   const p=s.p,[cx,cz]=center(p.poly),c=Math.cos(p.angle),n=Math.sin(p.angle),q=[p.x+cx*c+cz*n,p.z-cx*n+cz*c];
+   const lower=pieces.filter(v=>!s.lift.has(v.id)&&contains(v,q)).sort((a,b)=>bottom(b)+height(b)-bottom(a)-height(a))[0];p.parent=lower?.id||null;
+  }
+  if(tool==='press'&&s.press===undefined)say('手掌可以压松软的醋饭。');
+  if(tool==='fire'&&s.before===JSON.stringify(pieces))say('把火尖移到鱼、果肉或海苔上。');
+  place();commit(s.before);cursor.visible=false;draw();
+ };
+ function cancel(e){if(!active||e.pointerId!==active.id)return;clearTimeout(active.timer);cancelAnimationFrame(active.raf);pieces=JSON.parse(active.before);active=null;line.visible=cursor.visible=false;sync()}
+ canvas.onpointercancel=cancel;canvas.onlostpointercapture=cancel;canvas.onpointerleave=()=>{if(!active){cursor.visible=false;draw()}};
+ choose('hand');sync();layout();new ResizeObserver(layout).observe(canvas);
+}
+
+
+return {runPrep}})();
+
 
 
 
@@ -1160,7 +1682,7 @@ el('book').onclick=()=>{const list=el('entries');list.replaceChildren();if(!reco
 const canvas=el('world');canvas.onpointerdown=e=>{if(!keys.includes(stage)){const bell=scene.touchCounter(e.clientX,e.clientY);if(stage==='serve'&&bell)advance();return}canvas.setPointerCapture(e.pointerId);drag={id:e.pointerId,x:e.clientX,y:e.clientY,base:driven?value:(stage==='fill'?.5:0)};driven=true;update(drag.base)};canvas.onpointermove=e=>{if(!drag||e.pointerId!==drag.id)return;const d=stage==='roll'?drag.y-e.clientY:e.clientX-drag.x;update(drag.base+d/Math.min(260,canvas.clientWidth*.45,canvas.clientHeight*.37))};canvas.onpointerup=canvas.onpointercancel=()=>{drag=null};
 document.onkeydown=e=>{if(el('journal').open||e.target.tagName==='INPUT')return;if(keys.includes(stage)&&['ArrowLeft','ArrowDown','ArrowRight','ArrowUp'].includes(e.key)){e.preventDefault();driven=true;update(value+(['ArrowRight','ArrowUp'].includes(e.key)?.04:-.04))}else if(e.code==='Space'&&e.target.tagName!=='BUTTON'&&!e.repeat){e.preventDefault();advance()}};
 const mode=new URLSearchParams(location.search).get('mode');
-if(mode==='counter'){runCounter(scene,beep)}else if(mode!=='classic'){runStudio(scene,beep)}else{
+if(mode==='counter'){runCounter(scene,beep)}else if(mode==='studio'){runStudio(scene,beep)}else if(mode!=='classic'){runPrep(scene,beep)}else{
 function tick(t){if(keys.includes(stage)&&!driven){const u=((t-swing)/1850)%2;update(u<1?u:2-u)}requestAnimationFrame(tick)}refresh('start');requestAnimationFrame(tick);
 }
 </script><script type="text/plain" id="font-licenses">Copyright 2020-2024 LXGW (https://github.com/lxgw/kose-font)
