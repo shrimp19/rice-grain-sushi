@@ -98,6 +98,8 @@ body.prep .places{gap:clamp(0px,1.1vw,16px)}.field-actions{flex-wrap:wrap;justif
 @media(max-width:650px){.places button{padding:0 4px;font-size:14px}.field-actions{justify-content:flex-start;max-width:none}.field-actions button{font-size:14px;padding:4px 8px;min-height:34px}.prep-rail button{min-width:37px;white-space:nowrap;font-size:13px}.field-tools{padding:8px 12px}.field-tools strong{font-size:17px}.field-tools p{font-size:14px}}
 
 .places .pot-ready::after{content:"";display:inline-block;width:6px;height:6px;vertical-align:top;margin-left:2px;border-radius:50%;background:#a95339}
+
+@media(max-width:650px){.places{overflow-x:auto;justify-content:space-between}.places button{font-size:clamp(12px,3.5vw,15px);padding:0 4px}.prep-rail{row-gap:3px}.prep-rail button{min-width:39px;min-height:35px}}
 </style></head>
 <body><main id="shop">
 <canvas id="world" aria-label="立体寿司铺，料理时可以在竹帘上拖动"></canvas>
@@ -1206,8 +1208,9 @@ return function runStudio(shop,beep){
  document.onkeydown=null;new ResizeObserver(camera).observe(board);camera();rebuild()
 }
 })();
-const {pantry,rawPiece,area,center,splitPoly,mountFood,disposeFood,heatSurface}=(()=>{
+const {pantry,rawPiece,area,center,splitPoly,mountFood,disposeFood,heatSurface,dressCrust}=(()=>{
 const pantry = {
+ shrimp: ['甜虾', 1.19,.49,.18,'#edac98'],
  mince: ['鱼骨碎肉', .65,.45,.12,'#cb8781'],
  crisp: ['脆鱼皮', .78,.39,.06,'#a59472'],
  broth: ['鱼骨清汤', .72,.72,.25,'#bc985d'],
@@ -1223,6 +1226,11 @@ function outline(kind) {
  const [,w,d]=pantry[kind];
  return Array.from({length:36},(_,i)=>{
   const a=i*Math.PI/18, c=Math.cos(a), s=Math.sin(a);
+  if(kind==='shrimp'){
+   const x=c*w*.5, u=(c+1)/2;
+   const width=.19+.70*Math.sin(Math.PI*u)**.66+.30*(u>.86?Math.sin((u-.86)*Math.PI/.14):0);
+   return [x,.16*(c*c-.45)+Math.sign(s)*Math.pow(Math.abs(s),.65)*d*.5*width];
+  }
   const e=kind==='nori'?.14:kind==='cucumber'?.72:.55;
   const taper=kind==='salmon'?1-.34*c+.07*Math.sin(3*a+.3):1;
   return [w*.5*Math.sign(c)*Math.pow(Math.abs(c),e),
@@ -1277,6 +1285,10 @@ function skin(kind){
    const fillet=Math.max(0,1-Math.abs((vein+.38*z*z+.13*Math.sin(z*9+x*3))%1-.5)*25)*.21;
    const fiber=Math.sin(vein*94+Math.sin(z*34)*1.8)*4+Math.sin(vein*216+z*12)*1.7;
    rgb=(k?[221+7*z,83+22*z,57+14*z]:[219,168+21*z,166]).map((v,ch)=>v+([255,231,203][ch]-v)*Math.max(fat,fillet)+(cloud*8+fiber+fleck));
+  }else if(kind==='shrimp'){
+   const seam=Math.abs(Math.sin((x*5.8+.82*(z-.5)**2)*Math.PI));
+   const band=Math.max(0,1-seam*4.7),coral=Math.min(1,Math.abs(z-.5)*1.45+(x>.83?.44:0));
+   rgb=[248,224,203].map((v,k)=>v+([231,128,107][k]-v)*coral+([250,166,146][k]-v)*band*.60+fleck+cloud*3);
   }else if(kind==='mince'){
    const flecks=Math.sin(x*60+Math.sin(z*44))*Math.cos(z*61+x*16);
    rgb=[216,153,143].map((v,k)=>v+flecks*(k?27:15)+fleck);
@@ -1368,16 +1380,57 @@ function mountFood(piece){
  const side=top.clone();side.color.set(piece.kind==='cucumber'?'#8fb65e':piece.kind==='mango'?'#ffd67d':'#f6dccb');side.roughness=.51;
  geo.addGroup(0,2*n*6,1);geo.addGroup(2*n*6,idx.length-2*n*6,0);
  const mesh=new T.Mesh(geo,[top,side]);mesh.castShadow=mesh.receiveShadow=true;node.add(mesh);
+ if(piece.fry?.coat)dressCrust(node,piece,piece.fry.sides,piece.fry.face);
  return node;
 }
 function disposeFood(node){
+ const crumbs=node.userData.crumbs;if(crumbs){crumbs.geometry.dispose();crumbs.material.dispose();crumbs.dispose()}
  if(node.userData.maki){const mesh=node.children[0];mesh.geometry.dispose();mesh.material.forEach((m,i)=>{if(i)m.map.dispose();m.dispose()});return}
  if(node.userData.top){
   const m=node.children[0];m.geometry.dispose();m.material.forEach(v=>v.dispose());node.userData.top.map.dispose();
  }else node.traverse(o=>{if(o.isMesh)o.geometry.dispose();if(o.isInstancedMesh)o.dispose()});
 }
 
-return {pantry,rawPiece,area,center,splitPoly,mountFood,disposeFood,heatSurface}})();
+
+const crumbPalette=['#f6e8c9','#f4dca8','#edc987','#deb068','#cd944f','#ad743b','#966033','#79492e','#593825'];
+const crumbSheets=new Map();
+function crumbSheet(level){
+ const cached=crumbSheets.get(level);if(cached)return cached;
+ const sheet=document.createElement('canvas');sheet.width=512;sheet.height=256;
+ const g=sheet.getContext('2d');g.fillStyle=crumbPalette[level];g.fillRect(0,0,512,256);
+ for(let j=0;j<6500;j++){
+  const x=512*noise(j+100),y=256*noise(j+8800),r=1+3.4*noise(j+17000);
+  g.fillStyle=j%5<2?'rgba(92,52,23,.24)':'rgba(255,240,189,.39)';
+  g.beginPath();g.ellipse(x,y,r,r*.49,noise(j+50)*6,0,Math.PI*2);g.fill();
+ }
+ crumbSheets.set(level,sheet);return sheet;
+}
+function dressCrust(node,p,sides,face){
+ const top=node.userData.top;if(!top||!p.fry?.coat)return;
+ const level=Math.min(8,Math.floor(sides[face]/3)),ctx=top.map.image.getContext('2d');
+ ctx.drawImage(skin(p.kind),0,0);
+ ctx.save();ctx.globalAlpha=Math.min(.96,.52+p.fry.coat*.14);ctx.drawImage(crumbSheet(level),0,0);ctx.restore();
+ for(const mark of p.heat)addMark(ctx,p.kind,mark);
+ top.map.needsUpdate=true;top.roughness=.64;top.clearcoat=.09+(p.fry.oil||0)*.27;
+ const side=node.children[0].material[1];side.color.set(crumbPalette[Math.min(8,Math.floor(sides[1-face]/3))]);
+ if(!node.userData.crumbs){
+  const crumbs=new T.InstancedMesh(new T.IcosahedronGeometry(1,0),new T.MeshStandardMaterial({roughness:.78}),100);
+  const tm=new T.Object3D();let n=0;
+  const poly=p.poly,[cx,cz]=center(poly);
+  // Interpolate from the centre to the cut polygon's edge so crumbs stay on the player's slice.
+  for(let i=0;i<100;i++){
+   const j=Math.floor(noise(i+7)*poly.length),a=poly[j],b=poly[(j+1)%poly.length],t=noise(i+212),r=Math.sqrt(noise(i+810))*.92;
+   const x=cx+r*(a[0]+t*(b[0]-a[0])-cx),z=cz+r*(a[1]+t*(b[1]-a[1])-cz);
+   const [,w,d]=pantry[p.kind],fish=p.kind==='salmon'||p.kind==='bream';
+   const h=p.height*(fish?1-.42*x/w-.29*(2*z/d)**2+.06*Math.sin(4*x+3*z):1+.065*Math.sin(x*2+z*3));
+   tm.position.set(x,h+.005,z);tm.scale.set(.022+.013*t,.013+.012*r,.017);tm.rotation.set(r,t*6,i);tm.updateMatrix();
+   crumbs.setMatrixAt(n++,tm.matrix);
+  }
+  crumbs.frustumCulled=false;node.add(crumbs);node.userData.crumbs=crumbs;
+ }
+ const crumbs=node.userData.crumbs;crumbs.count=30+p.fry.coat*22;crumbs.material.color.set(crumbPalette[level]);
+}
+return {pantry,rawPiece,area,center,splitPoly,mountFood,disposeFood,heatSurface,dressCrust}})();
 const {makiMesh}=(()=>{
 // For each position across a round slice, intersect its footprint with the
 // player's knife planes. A diagonal knife stroke gives an oblique end face.
@@ -1406,8 +1459,9 @@ function endTexture(p,end){
    if(f.kind==='rice'||x<f.lo||x>f.hi)continue;
    const u=(z-f.offset)/f.width,v=(y-f.layer)/.36;
    if(u*u+v*v>1)continue;
-   rgb=({salmon:[228,115,76],bream:[230,189,177],cucumber:[167,203,112],mango:[249,179,44],nori:[49,57,42]})[f.kind]||[239,225,194];
-   if(f.kind==='salmon'&&Math.sin(11*u+6*v+x*8)>.89)rgb=[251,202,167];
+   rgb=({shrimp:[239,185,163],salmon:[228,115,76],bream:[230,189,177],cucumber:[167,203,112],mango:[249,179,44],nori:[49,57,42]})[f.kind]||[239,225,194];
+   if(f.fried)rgb=[221,175,100];
+   if(f.kind==='salmon'&&!f.fried&&Math.sin(11*u+6*v+x*8)>.89)rgb=[251,202,167];
   }
   const k=4*(j*144+i),n=(sample(i+j*144)-.5)*9;
   img.data[k]=rgb[0]+n;img.data[k+1]=rgb[1]+n;img.data[k+2]=rgb[2]+n;img.data[k+3]=255;
@@ -1523,6 +1577,21 @@ function wholeFish(p,kind){
  }
  return {root,tail};
 }
+function tideShrimp(p,slot){
+ const root=group(p),shell=mat('#de9d87',.30),pink=mat('#efa992',.38);
+ for(let j=0;j<7;j++){
+  const u=j/6,x=.14-j*.052,z=.086*u*u;
+  const section=ball(root,x,.035+.025*Math.sin(Math.PI*u),z,.054,.045*(1-.44*u),.067*(1-.52*u),j%3?shell:pink);
+  section.rotation.y=.30*u;
+  for(const side of [-1,1])rod(root,[x,.018,z+side*.038],[x-.044,.011,z+side*.102],.006,'#c69177');
+ }
+ for(const side of [-1,1]){
+  ball(root,.167,.080,side*.044,.014,.014,.014,'#453c35');
+  cord(root,[[.17,.052,side*.035],[.29,.052,side*.08],[.38,.05,side*.17]],'#bf8773',.006);
+  const tail=ball(root,-.22,.025,.09+side*.036,.082,.014,.035,pink);tail.rotation.y=-side*.40;
+ }
+ return {root,slot};
+}
 function netModel(p){
  const root=group(p),straw='#bf9a62';
  rod(root,[0,.07,.45],[.12,.37,1.5],.046,wood);
@@ -1585,7 +1654,7 @@ function cove(){
  }
  const net=netModel(base);net.visible=false;
  const ripple=mesh(base,new T.TorusGeometry(.30,.014,6,46),mat('#eef1d8'),0,.045,0);ripple.rotation.x=-Math.PI/2;ripple.visible=false;
- return {s,mouse,fish,net,ripple,tex};
+ const shrimp=Array.from({length:4},(_,i)=>tideShrimp(s,i));return {s,mouse,fish,shrimp,net,ripple,tex};
 }
 function garden(){
  const s=createScene('#d3d9b0');box(s,0,-.16,0,24,.25,22,'#b6bf91');
@@ -1753,7 +1822,7 @@ function picnicShelf(s){
  for(const x of [-.57,.57])rod(p,[x,-.32,-.31],[x,-.02,.28],.035,'#87745a');
  return p;
 }
-const supperArt={stove,bento,lunchBox,picnicShelf};
+const supperArt={stove,bento,lunchBox,picnicShelf,tiledRoom};
 return {supperArt,showBox,mealMesh}})();
 const {supperState,supperRoom}=(()=>{
 const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
@@ -1858,6 +1927,10 @@ function supperRoom(state,host,api){
   if(!item||bite)return;const v=api.view();bite={node:mealMesh(item),start:performance.now(),view:v};
   v.mouse.body.add(bite.node);bite.node.position.set(0,.46,.29);bite.node.scale.setScalar(.37);
   box.items.splice(box.items.indexOf(item),1);changed();
+  const fried=item.layers.find(layer=>layer.p.fry?.sides.some(n=>n>0));
+  if(fried){const f=fried.p.fry,lo=Math.min(...f.sides),hi=Math.max(...f.sides);
+   message(hi>=21?'鼠师傅咬到一角焦边，捧着换了一头啃。':lo<3&&hi>=8?'咬下去一面咔嚓，一面还是软的。':lo>=7?'咔嚓。围裙上落了几粒金黄的脆衣。':f.oil>.6?'刚出锅，鼠爪上蹭了一点油。':'薄衣下面还尝得到食材的甜味。')}
+
  }
  function finishBite(){
   if(!bite)return;bite.node.removeFromParent();bite.node.children.forEach(disposeFood);bite.view.mouse.arms.forEach((a,i)=>{a.rotation.x=0;a.rotation.z=(i?1:-1)*.22});bite=null;
@@ -1943,15 +2016,166 @@ function supperRoom(state,host,api){
  return {controls,explain,addEntry,tick,gesture,finishBite,openBook,pickBite};
 }
 return {supperState,supperRoom}})();
+const {tempuraArt,tempuraRoom,foodName}=(()=>{
+const clamp=(n,lo,hi)=>Math.min(hi,Math.max(lo,n));
+const zd=[-.43,0,.43],potX=.21,bowlX=-1.40,bowlZ=.76;
+const fresh=()=>({coat:0,sides:[0,0],face:0,oil:0});
+const canFry=new Set(['shrimp','bream','salmon','cucumber','mango','nori']);
+function labelLevel(n){return n<3?'浅白':n<8?'浅金':n<14?'金黄':n<21?'深褐':'焦褐'}
+function foodName(p){return (p.fry?.coat>0&&p.fry.sides.some(n=>n>0)?'天妇罗·':'')+pantry[p.kind][0]}
+function plaque(s,x,z,label){
+ const paper=paint(256,96,(g,w,h)=>{g.fillStyle='#e2d2af';g.fillRect(0,0,w,h);g.fillStyle='#594a3a';g.font='52px serif';g.textAlign='center';g.fillText(label,w/2,67)});
+ const plate=mesh(s,new T.PlaneGeometry(.69,.25),new T.MeshStandardMaterial({map:paper}),x,.122,z);
+ plate.rotation.x=-Math.PI/2;
+}
+function tempuraArt(){
+ const s=supperArt.tiledRoom('#e0d9c2'),mouse=villageArt.chef(s,-2.0,0,-.75,.66,.51);
+ const enamel=mat('#9cae9f',.32),iron=mat('#403e3b',.46);
+ box(s,bowlX,.075,-.55,1.18,.09,1.16,wood);
+ const bowl=group(s,bowlX,.045,bowlZ);
+ lathe(bowl,0,0,0,[[.27,0],[.37,.04],[.48,.22],[.51,.32],[.51,.34],[.48,.34],[.42,.18],[.26,.04]],enamel);
+ cyl(bowl,0,.251,0,.451,.012,mat('#f0ddb3',.29));
+ for(let i=0;i<18;i++){const a=i*2.4,r=.4*Math.sqrt(i/18);ball(bowl,r*Math.cos(a),.259,r*Math.sin(a),.025,.007,.014,'#f7e9cb')}
+ const hob=group(s,potX,.07,0);
+ cyl(hob,0,0,0,.79,.14,'#595851');cyl(hob,0,.1,0,.65,.13,'#746e5f');
+ const flame=group(hob);for(let i=0;i<13;i++){const a=i*.483;ball(flame,.51*Math.cos(a),.18,.51*Math.sin(a),.071,.10,.045,'#f0a349')}
+ lathe(hob,0,.16,0,[[.40,0],[.55,.021],[.68,.14],[.78,.33],[.795,.36],[.766,.38],[.734,.33],[.62,.14],[.42,.036]],iron);
+ for(const side of [-1,1])villageArt.cord(hob,[[side*.70,.45,-.13],[side*.91,.48,-.14],[side*.91,.48,.14],[side*.70,.45,.13]],iron,.037);
+ const oilMap=paint(384,384,(g,w,h)=>{
+  const base=g.createRadialGradient(154,139,22,183,190,202);base.addColorStop(0,'#bc995a');base.addColorStop(.75,'#ae8849');base.addColorStop(1,'#846431');g.fillStyle=base;g.fillRect(0,0,w,h);
+  for(let j=0;j<60;j++){
+   const x=192+151*Math.cos(j*2.4)*Math.sqrt(j/60),y=192+142*Math.sin(j*2.4)*Math.sqrt(j/60);
+   g.strokeStyle=j%3?'rgba(255,233,174,.19)':'rgba(99,72,40,.15)';g.lineWidth=1.1;
+   g.beginPath();g.ellipse(x,y,4+(j%9),2+(j%5),j*.44,.12,3.66);g.stroke();
+  }
+ });
+ const oil=mesh(hob,new T.CircleGeometry(.709,80),new T.MeshPhysicalMaterial({map:oilMap,roughness:.25,clearcoat:.72}),0,.416,0);oil.rotation.x=-Math.PI/2;
+ const bubbles=new T.InstancedMesh(new T.TorusGeometry(.018,.005,5,12),mat('#ffe6a2',.24),60);bubbles.frustumCulled=false;s.add(bubbles);
+ const drain=group(s,1.73,.11,0);
+ box(drain,0,0,0,1.18,.065,1.6,'#b5b6a3');
+ for(const z of [-.79,.79])box(drain,0,.04,z,1.2,.07,.035,'#829086');
+ for(const x of [-.58,.58])box(drain,x,.04,0,.035,.07,1.6,'#829086');
+ box(drain,0,.057,0,1.07,.015,1.48,'#e9e0c6');
+ for(let j=0;j<10;j++)rod(drain,[-.51+j*.113,.14,-.7],[-.51+j*.113,.14,.7],.012,'#898e83');
+ for(const z of [-.59,.59])rod(drain,[-.55,.12,z],[.55,.12,z],.018,'#8b9088');
+ const drops=group(drain);for(let j=0;j<9;j++)ball(drops,(j%3-1)*.17,.069,zd[Math.floor(j/3)]+.04*Math.sin(j),.032,.003,.045,'#c8aa68');
+ const choice=group(s);for(const offset of [-1,1]){
+  const notch=rod(choice,[offset*.29,0,.13],[offset*.35,0,.10],.011,'#f7eacb');
+  notch.castShadow=false;
+ }
+ const sticks=group(s);for(const side of [-1,1])rod(sticks,[side*.085,0,0],[.4+side*.13,.48,-.23],.018,'#816348');
+ sticks.visible=false;plaque(s,bowlX,1.50,'面衣');plaque(s,potX,1.14,'油锅');plaque(s,1.73,1.14,'沥油');
+ return {s,mouse,flame,bubbles,drops,sticks,choice,food:new Map()};
+}
+function position(item){
+ if(item.stage==='pan')return [potX, .505, zd[item.slot]];
+ if(item.stage==='rack')return [1.73,.27,zd[item.slot]];
+ return [bowlX,.16,-.54+zd[item.slot]];
+}
+function clocks(item,fire,now=Date.now()){
+ const fry=item.p.fry,values=[...fry.sides];
+ if(item.stage==='pan'){
+  const n=Math.max(0,(now-item.since)/1000)*[0,.68,1.25][fire];
+  values[1-fry.face]=Math.min(35,values[1-fry.face]+n);
+  values[fry.face]=Math.min(35,values[fry.face]+n*.12);
+ }
+ return values;
+}
+function stopClock(item,fire){
+ item.p.fry.sides=clocks(item,fire);item.since=Date.now();
+}
+function tempuraRoom(state,host,api){
+ const tray=state.fryer;let held=null,selected=null,lastHint='',flip=null;
+ const dummy=new T.Object3D();
+ function accept(p){
+  if(!canFry.has(p.kind)||p.parent)return '夹一片单独摆放的鱼、虾、海苔或果蔬。';
+  const slot=[0,1,2].find(i=>!tray.items.some(v=>v.slot===i));if(slot===undefined)return '炸台上三份都占了，先端走一份。';
+  p.fry??=fresh();tray.items.push({p,slot,stage:'board',since:Date.now()});selected=p.id;return '';
+ }
+ function focus(){return tray.items.find(i=>i.p.id===selected)||tray.items.at(-1)}
+ function toKitchen(){
+  const item=focus();if(!item)return;
+  if(item.stage==='pan'){api.notify('先夹到右边架上沥油。');return}
+  if(!host.restore({layers:[{p:item.p}]})){api.notify('案上满了，先腾个位置。');return}
+  if(item.stage==='rack')item.p.fry.oil=clamp(1-(Date.now()-item.since)/4500,0,1);
+  tray.items.splice(tray.items.indexOf(item),1);api.save();api.go('kitchen');
+ }
+ function controls(actions){
+  api.button(actions,'去夹食材',()=>{api.go('kitchen');host.fryMode()});
+  api.button(actions,['点火','转大火','关火'][tray.fire],()=>{
+   for(const i of tray.items)if(i.stage==='pan')stopClock(i,tray.fire);
+   tray.fire=(tray.fire+1)%3;api.save();api.controls();
+  });
+  if(tray.items.length)api.button(actions,'端回案台',toKitchen);
+ }
+ function explain(title,hint){
+  const i=focus();title.textContent='天妇罗 · '+['熄火','小火','大火'][tray.fire];
+  if(!i){hint.textContent='去料理台夹一份食材。左边蘸衣，中间下锅，右边沥油。';return}
+  const f=i.p.fry,heat=clocks(i,tray.fire);
+  hint.textContent=pantry[i.p.kind][0]+'　'+(i.stage==='pan'?'朝上'+labelLevel(heat[f.face])+'，锅底'+labelLevel(heat[1-f.face])+'。轻点翻面，拖到右侧出锅。':i.stage==='rack'?((Date.now()-i.since)<4500?'油滴还在往下落。':'油已沥净。')+'可端回案台，也可以再下锅。':f.coat?'裹了'+f.coat+'层面衣。再蘸一次可加厚，也可以拖进油锅。':'把这份食材拖进左下的面衣碗，再拖进中间油锅。');
+ }
+ function tick(v,t){
+  const active=tray.items.filter(i=>i.stage==='pan');v.flame.visible=tray.fire!==0;v.flame.scale.y=tray.fire===2?1:.61;
+  let n=0;
+  for(const item of tray.items){
+   const id=item.p.id;
+   if(!v.food.has(id)){
+    const g=group(v.s),part=mountFood(item.p),[x,z]=center(item.p.poly);part.position.set(-x,0,-z);g.add(part);g.scale.setScalar(.59);v.food.set(id,g);
+   }
+   const g=v.food.get(id),f=item.p.fry,heat=clocks(item,tray.fire),drag=held?.item===item&&held.moved;
+   if(drag)g.position.set(held.q.x,.62,held.q.z);else g.position.set(...position(item));
+   g.rotation.z=item.stage==='pan'?.034*Math.sin(t*4+item.slot):0;
+   const arc=flip?.id===id?Math.max(0,1-(performance.now()-flip.at)/420):0;
+   g.rotation.x=arc*Math.PI*2;if(arc)g.position.y+=.19*Math.sin(Math.PI*arc);
+   const look=[f.coat,f.face,Math.min(8,Math.floor(heat[f.face]/3)),Math.min(3,Math.floor(heat[1-f.face]/8)),item.stage].join('/');
+   if(g.userData.look!==look){dressCrust(g.children[0],item.p,heat,f.face);g.userData.look=look}
+   if(item.stage==='pan'&&tray.fire)for(let j=0;j<20;j++){
+    const age=(t*(.76+tray.fire*.22)+j*.173)%1,a=j*2.40;dummy.position.set(potX+Math.cos(a)*(.12+.16*age),.501+.012*age,zd[item.slot]+Math.sin(a)*(.07+.09*age));dummy.rotation.set(-Math.PI/2,0,0);dummy.scale.setScalar(.25+age);dummy.updateMatrix();v.bubbles.setMatrixAt(n++,dummy.matrix);
+   }
+  }
+  for(const [id,g] of v.food)if(!tray.items.some(i=>i.p.id===id)){disposeFood(g.children[0]);g.removeFromParent();v.food.delete(id)}
+  v.bubbles.count=n;v.bubbles.instanceMatrix.needsUpdate=true;v.sticks.visible=!!held;if(held)v.sticks.position.set(held.q.x,.68,held.q.z);
+  v.drops.children.forEach((p,j)=>{const i=tray.items.find(k=>k.slot===Math.floor(j/3)&&k.stage==='rack');p.visible=!!i&&Date.now()-i.since>330*(j%3)});
+  const i=focus();v.choice.visible=!!i&&tray.items.length>1&&!held;if(i){const [x,y,z]=position(i);v.choice.position.set(x,y+.015,z)}
+  const status=i?[i.p.id,i.stage,...clocks(i,tray.fire).map(labelLevel),i.stage==='rack'&&Date.now()-i.since>4500].join():'';if(status!==lastHint){lastHint=status;api.explain()}
+ }
+ function gesture(type,q,atHeight){
+  if(type==='cancel'){held=null;return}
+  if(type==='start'){
+   let best=null,dist=1;
+   for(const i of tray.items){const [x,y,z]=position(i),pick=atHeight(y+i.p.height*.42),score=Math.hypot((pick.x-x)/.50,(pick.z-z)/.28);if(score<dist){best=i;dist=score}}
+   if(best){selected=best.p.id;held={item:best,start:q.clone(),q:q.clone(),moved:false,coatTravel:0};api.explain()}return;
+  }
+  if(!held)return;
+  const g=held,i=g.item;
+  if(Math.hypot(q.x-bowlX,q.z-bowlZ)<.52)g.coatTravel+=Math.min(.25,g.q.distanceTo(q));
+  g.q=q.clone();if(q.distanceTo(g.start)>.16)g.moved=true;if(type!=='end')return;
+  held=null;
+  if(!g.moved&&i.stage==='pan'){stopClock(i,tray.fire);i.p.fry.face=1-i.p.fry.face;flip={id:i.p.id,at:performance.now()};host.ring()}
+  else if(g.moved&&Math.hypot(q.x-bowlX,q.z-bowlZ)<.56&&i.stage==='board'){
+   i.p.fry.coat=Math.min(3,i.p.fry.coat+(g.coatTravel>.85?2:1));api.notify('面衣粘住了。夹回这份，往中间下锅。');
+  }else if(g.moved&&Math.hypot(q.x-potX,q.z)<.78&&i.stage!=='pan'){
+   if(i.stage==='board'&&g.coatTravel>=.16)i.p.fry.coat=Math.min(3,i.p.fry.coat+(g.coatTravel>.85?2:1));
+   if(!i.p.fry.coat){api.notify('先在左下的面衣碗蘸一下。');return}
+   i.stage='pan';i.since=Date.now();i.p.fry.oil=1;host.ring();
+  }else if(g.moved&&Math.abs(q.x-1.73)<.66&&Math.abs(q.z)<.89&&i.stage==='pan'){
+   stopClock(i,tray.fire);i.stage='rack';host.ring();
+  }
+  api.save();api.explain();
+ }
+ return {accept,controls,explain,tick,gesture};
+}
+{foodName};
+return {tempuraArt,tempuraRoom,foodName}})();
 const {runVillage,villageState}=(()=>{
 
-const places={kitchen:'料理台',cove:'海湾',garden:'菜园',sink:'水槽',stove:'灶间',bento:'便当'};
+const places={kitchen:'料理台',cove:'海湾',garden:'菜园',sink:'水槽',stove:'灶间',fryer:'炸台',bento:'便当'};
 const typeName=k=>pantry[k][0];
 const uid=()=>crypto.randomUUID();
 const ready=(state,id)=>(state.regrow[id]||0)<=Date.now();
 const maxBasket=48;
 function villageState(old={}){
- return {supper:supperState(old?.supper),place:places[old?.place]?old.place:'kitchen',basket:Array.isArray(old?.basket)?old.basket:[],regrow:old?.regrow||{},working:old?.working||null};
+ return {fryer:{fire:1,items:[],...old?.fryer},supper:supperState(old?.supper),place:places[old?.place]?old.place:'kitchen',basket:Array.isArray(old?.basket)?old.basket:[],regrow:old?.regrow||{},working:old?.working||null};
 }
 function runVillage(shop,state,host){
  const $=id=>document.getElementById(id),canvas=$('world'),root=$('shop');
@@ -1970,6 +2194,7 @@ function runVillage(shop,state,host){
  let place='',view=null,op='net',gesture=null,raf=0,rippleStart=-5000,time=0,lastFrame=0,flashUntil=0,freshLabel='';
  let bonesMode=false;
  const supper=supperRoom(state,host,{button,save,go,notify,controls,canvas,view:()=>view,layout,render:()=>{if(view){if(place==='bento')supper.tick(place,view,time);shop.r.render(view.s,camera)}}});
+ const fryer=tempuraRoom(state,host,{button,go,notify,save,controls,explain});
  const seaweed=[];
  function stageFish(){if(place==='sink'&&bonesMode&&state.supper.frames.length)return null;return state.basket.find(item=>item.whole&&item.id===state.working)||state.basket.find(item=>item.whole)}
  function inventory(){basketBtn.textContent='竹篮 '+state.basket.length;basketBtn.setAttribute('aria-label','打开竹篮，'+state.basket.length+' 件')}
@@ -1983,13 +2208,15 @@ function runVillage(shop,state,host){
    hint.textContent=!fish?'先去海湾捞一条鱼，或者从竹篮里挑一条。':fish.step==='rinse'?'托住鱼身，拖到右后方的流水下冲净鱼鳞。':fish.step==='turn'?'第一片已剔下。翻鱼身，再取另一片。':fish.step==='fillet'||fish.step==='back'?'从鱼头向鱼尾，沿鱼身中线拉一刀。':'从左边鱼尾向右刮鳞。细银点消掉的地方已经刮好。';
   }
   if(place==='sink'&&!fish&&state.supper.frames.length){const frame=state.supper.frames[0];title.textContent='中骨上的肉 · '+frame.left+' 克';hint.textContent=frame.left?'压住鱼骨，从尾往头拉勺，把碎肉刮进小碗。':'这副骨架刮净了，可以送去灶间熬汤。'}
+  if(place==='cove'&&op==='shrimp'){title.textContent='潮沟甜虾';hint.textContent='找栈桥右边弓着背的小粉虾，把网拖到虾身下方，再提起来。'}
+  if(place==='fryer')fryer.explain(title,hint);
   supper.explain(place,title,hint);
   if(performance.now()<flashUntil)hint.textContent=freshLabel;
  }
  function notify(text){freshLabel=text;flashUntil=performance.now()+2700;explain()}
  function controls(){
   actions.replaceChildren();
-  if(place==='cove'&&!state.supper.box.picnic)for(const [v,t] of [['net','抄网'],['weed','采紫菜']]){
+  if(place==='cove'&&!state.supper.box.picnic)for(const [v,t] of [['net','抄网'],['shrimp','捞甜虾'],['weed','采紫菜']]){
    const b=button(actions,t,()=>{stopGesture();op=v;flashUntil=0;controls()});b.setAttribute('aria-pressed',String(op===v));
   }
   if(place==='sink'){
@@ -1999,6 +2226,7 @@ function runVillage(shop,state,host){
    if(f?.step==='turn')button(actions,'翻面',()=>{f.step='back';save();drawSink();controls()});
    if(state.basket.filter(v=>v.whole).length>1)button(actions,'换条鱼',openBasket);
   }
+  if(place==='fryer')fryer.controls(actions);
   supper.controls(place,actions);explain();
  }
  function save(){host.save();inventory()}
@@ -2019,7 +2247,7 @@ function runVillage(shop,state,host){
   dialog.showModal();
  }
  function spawnView(id){
-  const v=(villageArt[id]||supperArt[id])();
+  const v=(id==='fryer'?tempuraArt:villageArt[id]||supperArt[id])();
   if(id==='cove'){
    for(let j=0;j<3;j++){
     const g=group(v.s,1.96-j*.30,-.005,-.63+j*.62);
@@ -2093,6 +2321,13 @@ function runVillage(shop,state,host){
   const fish={id:uid(),kind:caught.kind,whole:true,origin:'海湾',grams:Math.round((caught.kind==='salmon'?780:390)+caught.slot*69+90*(.5+.5*Math.sin(time))),scales:0,step:'scale'};
   state.basket.push(fish);state.regrow['fish'+caught.slot]=Date.now()+20000;save();notify('捞到了！'+typeName(fish.kind)+'，'+fish.grams+' 克。');
  }
+ function netShrimp(q,g){
+  if(usedSpace()>=maxBasket){notify('竹篮满了，先取走一份。');return}
+  const target=view.shrimp.filter(s=>s.root.visible).map(s=>({s,dist:Math.hypot(q.x-s.root.position.x,q.z-s.root.position.z)})).sort((a,b)=>a.dist-b.dist)[0];
+  if(!target||target.dist>.37||g.travel<.14){notify('虾从网边溜了。贴近虾尾，往前抄一小段再提网。');return}
+  const s=target.s;state.basket.push({id:uid(),kind:'shrimp',origin:'潮沟',grams:17+s.slot*3});
+  state.regrow['shrimp'+s.slot]=Date.now()+21000;save();host.ring();notify('捞到甜虾！从竹篮取到案上，可以生食或送去裹衣。');
+ }
  function drawSink(){
   if(place!=='sink')return;
   const f=stageFish();
@@ -2151,15 +2386,21 @@ function runVillage(shop,state,host){
     const x=.10+1.30*Math.sin(a),z=-1.27+f.slot*.59+.19*Math.sin(2*a);
     f.root.position.set(x,.042,z);f.root.rotation.y=-Math.atan2(.38*Math.cos(2*a),1.30*Math.cos(a));f.tail.rotation.y=.38*Math.sin(time*5+f.slot);f.root.visible=ready(state,'fish'+f.slot);
    }
+   for(const s of view.shrimp){
+    const a=time*.48+s.slot*1.83,x=-.86+s.slot*.44+.23*Math.sin(a),z=.96+.28*Math.cos(a*.75);
+    s.root.visible=ready(state,'shrimp'+s.slot);s.root.position.set(x,.064,z);
+    s.root.rotation.y=Math.atan2(.21*Math.sin(a*.75),.23*Math.cos(a));s.root.scale.setScalar(op==='shrimp'?1.29:1);
+   }
    view.ripple.visible=now-rippleStart<680;if(view.ripple.visible)view.ripple.scale.setScalar(.4+(now-rippleStart)/380);
   }
   if(place==='garden'||place==='cove')refreshPlants();
   if(flashUntil&&now>flashUntil){flashUntil=0;explain()}
+  if(place==='fryer')fryer.tick(view,time);
   supper.tick(place,view,time);shop.r.render(view.s,camera);
  }
  function stopGesture(){
   if(!gesture)return;
-  supper.gesture('cancel',place);
+  supper.gesture('cancel',place);fryer.gesture('cancel');
   if(gesture.plant)gesture.plant.node.rotation.z=0;
   if(view?.bones)view.bones.spoon.visible=false;
   if(view?.net)view.net.visible=false;if(view?.scraper){view.scraper.visible=false;view.blade.visible=false}
@@ -2171,8 +2412,9 @@ function runVillage(shop,state,host){
   e.stopImmediatePropagation();
   if(e.type==='pointerdown'){
    if(gesture||e.button!==0||dialog.open)return;
-   const q=point(e,place==='sink'?.44:place==='bento'?.22:.07);
+   const q=point(e,place==='sink'?.44:place==='bento'?.22:place==='fryer'?.36:.07);
    const g={id:e.pointerId,startTime:performance.now(),x:e.clientX,y:e.clientY,start:q,prev:q,travel:0,bits:0,bladeStart:false,bladeZones:0,drift:0};
+   if(place==='fryer')fryer.gesture('start',q,y=>point(e,y));
    if(place==='stove'||place==='bento')supper.gesture('start',place,q);
    if(place==='garden'||place==='cove'&&op==='weed'&&!state.supper.box.picnic)g.plant=pickPlant(e);
    if(place==='sink'){const f=stageFish();if(!f){
@@ -2184,15 +2426,16 @@ function runVillage(shop,state,host){
     g.bladeStart=q.x>.64&&q.x<1.37&&Math.abs(q.z-.28)<.28;
     view.scraper.visible=f.step==='scale';view.blade.visible=['fillet','back'].includes(f.step);view.scraper.position.copy(q);view.blade.position.copy(q);
    }
-   if(place==='cove'&&op==='net'&&!state.supper.box.picnic){view.net.visible=true;view.net.position.copy(q)}
+   if(place==='cove'&&op!=='weed'&&!state.supper.box.picnic){view.net.visible=true;view.net.position.copy(q)}
    gesture=g;canvas.setPointerCapture(e.pointerId);return;
   }
   const g=gesture;if(!g||e.pointerId!==g.id)return;
   if(e.type==='pointercancel'||e.type==='lostpointercapture'){stopGesture();drawSink();return}
-  const q=point(e,place==='sink'?.44:place==='bento'?.22:.07);
+  const q=point(e,place==='sink'?.44:place==='bento'?.22:place==='fryer'?.36:.07);
+  if(place==='fryer'){fryer.gesture('move',q);if(e.type==='pointerup'){fryer.gesture('end',q);stopGesture()}return}
   if(place==='stove'||place==='bento'){supper.gesture('move',place,q);if(e.type==='pointerup'){supper.gesture('end',place,q);stopGesture()}return}
   g.travel+=q.distanceTo(g.prev);
-  if(place==='cove'&&op==='net')view.net.position.copy(q);
+  if(place==='cove'&&op!=='weed')view.net.position.copy(q);
   if(g.plant)g.plant.node.rotation.z=Math.max(-.45,Math.min(.45,(e.clientY-g.y)*.015));
   if(place==='sink'){
    view.scraper.position.copy(q);view.blade.position.copy(q);
@@ -2216,6 +2459,7 @@ function runVillage(shop,state,host){
   }
   g.prev=q;if(e.type!=='pointerup')return;
   if(place==='cove'&&state.supper.box.picnic){supper.pickBite(point(e,.46),view)}
+  else if(place==='cove'&&op==='shrimp')netShrimp(q,g);
   else if(g.plant){
    const pulled=place==='cove'?g.y-e.clientY:e.clientY-g.y;
    if(pulled>=14)gather(g);else notify(place==='garden'?'捏住果实往下摘。':'捏住藻叶往水面上提。');
@@ -2240,7 +2484,7 @@ function runVillage(shop,state,host){
   stopGesture();if(place==='sink')drawSink();
  }
  for(const type of ['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(type,handle,true);
- new ResizeObserver(layout).observe(canvas);go(state.place);return {inventory,pack:supper.addEntry,openBox:()=>go('bento')};
+ new ResizeObserver(layout).observe(canvas);go(state.place);return {inventory,fry:fryer.accept,openFryer:()=>go('fryer'),pack:supper.addEntry,openBox:()=>go('bento')};
 }
 
 return {runVillage,villageState}})();
@@ -2251,6 +2495,7 @@ const tools={
  knife:['下刀','横穿一块食材再松手。切口沿着你落刀的地方。'],
  press:['握饭','按住米饭往里推，推得越远，饭团越扁。'],
  fire:['喷枪','按住食物慢慢扫。停得久的地方先焦。'],
+ fry:['送炸台','点一件单独的原料，送到炸台左侧。'],
  pack:['装便当','点一下要装的料理，会把整叠一起夹进盒里。'],
  gunkan:['围军舰','把碎鱼肉、饭和海苔叠在一起，点一下围起海苔。'],
  roll:['卷起','从海苔近边推过半张，连同叠在上面的饭和馅一起卷。'],
@@ -2381,7 +2626,7 @@ function runPrep(shop,beep){
   const points=members.flatMap(v=>v.poly.map(([x,z])=>[v.x+x*Math.cos(v.angle)+z*Math.sin(v.angle),v.z-x*Math.sin(v.angle)+z*Math.cos(v.angle)]));
   const range=j=>[Math.min(...points.map(q=>q[j])),Math.max(...points.map(q=>q[j]))],rx=range(0),rz=range(1),mx=(rx[0]+rx[1])/2,mz=(rz[0]+rz[1])/2,b=Math.min(...members.map(v=>bottom(v)));
   const layers=members.map(v=>({p:v,x:v.x-mx,y:bottom(v)-b,z:v.z-mz}));
-  const name=members.map(v=>pantry[v.kind]?.[0]||'寿司卷').join('·');
+  const name=members.map(v=>v.kind==='roll'?'寿司卷':foodName(v)).join('·');
   return {name,w:(rx[1]-rx[0])*.70,d:(rz[1]-rz[0])*.70,height:Math.max(...members.map(v=>bottom(v)-b+height(v)))*.70,layers};
  }
  function storeMeal(p){
@@ -2451,7 +2696,7 @@ function runPrep(shop,beep){
   const fill=contents.map(v=>{
    const points=v.poly.map(([x,z])=>{const c=Math.cos(v.angle),sn=Math.sin(v.angle);return local(sheet,v.x+c*x+sn*z,v.z-sn*x+c*z)});
    const xs=points.map(q=>q[0]),zs=points.map(q=>q[1]),m=local(sheet,...middle(v));
-   return {kind:v.kind,lo:Math.min(...xs),hi:Math.max(...xs),offset:clip(m[1]*1.35,-.64,.64),width:clip((Math.max(...zs)-Math.min(...zs))*.76,.18,.66),layer:contents.some(k=>k.kind==='rice')?.09:0}
+   return {kind:v.kind,fried:!!v.fry?.sides.some(n=>n>0),lo:Math.min(...xs),hi:Math.max(...xs),offset:clip(m[1]*1.35,-.64,.64),width:clip((Math.max(...zs)-Math.min(...zs))*.76,.18,.66),layer:contents.some(k=>k.kind==='rice')?.09:0}
   });
   const r=.108+Math.min(.21,contents.reduce((total,p)=>total+area(p.poly)*p.height,0)*.55);
   const xs=sheet.poly.map(v=>v[0]),lo=Math.min(...xs),hi=Math.max(...xs);
@@ -2486,6 +2731,12 @@ function runPrep(shop,beep){
   if(active||e.button!==0)return;
   const p=pick(e),y=p?bottom(p)+height(p)*.82:deck,start=point(e,y);
   if(!p&&!['knife','fire'].includes(tool))return;
+  if(tool==='fry'){
+   if(!p)return;
+   if(pieces.some(v=>v.parent===p.id)){say('先把叠在上面的配料夹下来。');return}
+   const issue=village.fry(p);if(issue){say(issue);return}
+   pieces=pieces.filter(v=>v!==p);history=[];persist();sync();village.openFryer();return;
+  }
   if(tool==='pack'){storeMeal(p);return}if(tool==='gunkan'){wrapGunkan(p);return}
   const s={id:e.pointerId,p,startEvent:e,start,y,before:JSON.stringify(pieces),event:e,last:performance.now(),x:e.clientX,z:e.clientY};active=s;
   canvas.setPointerCapture(e.pointerId);moveCursor(e);
@@ -2552,7 +2803,7 @@ function runPrep(shop,beep){
  let village;
  choose('hand');sync();layout();new ResizeObserver(layout).observe(canvas);
  village=runVillage(shop,outing,{
-  ring:()=>beep(1.78),packMode:()=>choose('pack'),
+  fryMode:()=>choose('fry'),ring:()=>beep(1.78),packMode:()=>choose('pack'),
   restore:entry=>{if(pieces.length+entry.layers.length>limit)return false;
    pieces.push(...entry.layers.map(l=>l.p));history=[];sync();return true},
   save:persist,canAdd:()=>pieces.length<limit,deliver:lot=>add(lot.kind,lot),
