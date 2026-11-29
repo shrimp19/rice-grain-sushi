@@ -10463,6 +10463,29 @@ function studioInterface(root,canvas,state,actions){
  const bubble=el('p','at-message');bubble.setAttribute('role','status');bubble.hidden=true;
  const modal=el('dialog','at-book');const mh=el('div','at-book-head'),mt=el('h2'),close=btn('合上',()=>modal.close());mh.append(mt,close);const contents=el('div','at-pages');modal.append(mh,contents);
  root.append(mast,pins,panel,bubble,modal);let current='room',messageUntil=0,shown=false,key='',labels=[],tickAt=0,activeScreen='';
+ // A pan across the canvas can make mobile browsers suppress the next compatibility click.
+ // Commit a deliberate touch on release and consume only its matching synthetic mouse click.
+ let finger=null,lastTouch=null;
+ actionList.addEventListener('pointerdown',e=>{
+  const b=e.target.closest('.at-act');
+  if(e.pointerType==='touch'&&e.isPrimary&&b&&!b.disabled)finger={id:e.pointerId,b,x:e.clientX,y:e.clientY,moved:false};
+ });
+ actionList.addEventListener('pointermove',e=>{
+  if(finger?.id===e.pointerId&&Math.hypot(e.clientX-finger.x,e.clientY-finger.y)>9)finger.moved=true;
+ });
+ actionList.addEventListener('pointercancel',e=>{if(finger?.id===e.pointerId)finger=null;});
+ actionList.addEventListener('pointerup',e=>{
+  if(finger?.id!==e.pointerId)return;
+  const tap=finger;finger=null;
+  const hit=document.elementFromPoint(e.clientX,e.clientY)?.closest('.at-act');
+  if(tap.moved||hit!==tap.b||tap.b.disabled||Math.hypot(e.clientX-tap.x,e.clientY-tap.y)>9)return;
+  lastTouch={at:performance.now(),x:e.clientX,y:e.clientY};
+  e.preventDefault();tap.b.focus({preventScroll:true});labels[Number(tap.b.dataset.index)]?.run();
+ });
+ actionList.addEventListener('click',e=>{
+  if(!lastTouch||e.detail===0||e.pointerType==='mouse'||performance.now()-lastTouch.at>720)return;
+  if(Math.hypot(e.clientX-lastTouch.x,e.clientY-lastTouch.y)<12){e.preventDefault();e.stopImmediatePropagation();}
+ },true);
  function open(title,which){activeScreen=which;mt.textContent=title;contents.replaceChildren();if(!modal.open)modal.showModal();}
  function book(){open('今天做什么菜？','book');const cards=el('div','at-cards');
   for(const r of atelierRecipes){
